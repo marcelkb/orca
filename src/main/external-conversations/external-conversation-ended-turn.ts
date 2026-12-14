@@ -23,6 +23,11 @@ import {
   latestTurnOpener,
   readEndedChatTurnOpener
 } from './external-conversation-turn-opener'
+import {
+  isReportOpener,
+  readOriginTurnStamps,
+  readReportOriginStamps
+} from './external-conversation-origin-turn-end'
 import { journalTurnAnsweredMessages } from '../../shared/agent-session/journal/journal-turn-answered-messages'
 import { typedOnAnotherDevice } from '../bots/bot-typed-in-orca'
 
@@ -31,6 +36,8 @@ import { typedOnAnotherDevice } from '../bots/bot-typed-in-orca'
 export type EndedChatTurn = {
   opener?: AgentJournalRenderItem | null
   originOpener?: AgentJournalRenderItem | null
+  /** Deliveries of the request turn a follow-up report reads back to. */
+  reportOriginStamps?: ConnectorReplyStamp[]
   lastAssistantMessage?: string
   /** Why the turn failed, as the chat's typed failure says, when it did. */
   failure?: AgentSessionFailureFact
@@ -100,12 +107,19 @@ export async function endedTurn(
     : undefined
   const lastAssistantMessage = latestStructuredAgentSessionAssistantMessage(items)
   const failure = latestStructuredAgentSessionFailure(items, journal.submissions)
+  const latestOpener = latestTurnOpener(items)
+  const reportOriginStamps = originId
+    ? await readOriginTurnStamps(chat, sessionId, originId, originOpener)
+    : isReportOpener((opener ?? latestOpener)?.body)
+      ? await readReportOriginStamps(chat, sessionId, turnId)
+      : undefined
   return {
     ...(lastAssistantMessage ? { lastAssistantMessage } : {}),
     ...(failure ? { failure } : {}),
-    latestOpener: latestTurnOpener(items),
+    latestOpener,
     ...(opener === undefined ? {} : { opener }),
     ...(originOpener === undefined ? {} : { originOpener }),
+    ...(reportOriginStamps?.length ? { reportOriginStamps } : {}),
     ...outboxTurn(items, journal, opener, turnId)
   }
 }

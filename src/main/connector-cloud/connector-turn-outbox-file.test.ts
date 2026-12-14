@@ -23,7 +23,9 @@ const tempFile = () => {
   return join(dir, 'turn-ends.json')
 }
 
-const turnEnd = (turnFor?: ConnectorTurnFor): TurnEnded => ({
+const turnEnd = (
+  fields: { turnFor?: ConnectorTurnFor; answerDeliveryId?: string } = {}
+): TurnEnded => ({
   kind: 'turn-ended',
   conversation: { source: 'slack', externalId: 'T1:C1:1712.1:UBOT' },
   paneKey: 'chat:1',
@@ -32,22 +34,25 @@ const turnEnd = (turnFor?: ConnectorTurnFor): TurnEnded => ({
   stopReason: 'success',
   lastAssistantMessage: 'follow-up report',
   origin: 'delivery',
-  ...(turnFor ? { turnFor } : {})
+  ...(fields.turnFor ? { turnFor: fields.turnFor } : {}),
+  ...(fields.answerDeliveryId ? { answerDeliveryId: fields.answerDeliveryId } : {})
 })
 
 describe('ConnectorTurnEndFile', () => {
-  it('preserves turnFor when persisted to disk and read back after restart', async () => {
+  it('preserves turnFor and answerDeliveryId when persisted to disk and read back after restart', async () => {
     for (const turnFor of ['owner', 'someone_else', 'none'] as const) {
       const path = tempFile()
       const writer = new ConnectorTurnEndFile(path, 'acct-1')
-      writer.save([turnEnd(turnFor)])
+      writer.save([turnEnd({ turnFor, answerDeliveryId: 'd-report-1' })])
       await ConnectorTurnEndFile.settled()
       const reader = new ConnectorTurnEndFile(path, 'acct-1')
-      expect(reader.read()).toEqual([expect.objectContaining({ turnFor })])
+      expect(reader.read()).toEqual([
+        expect.objectContaining({ turnFor, answerDeliveryId: 'd-report-1' })
+      ])
     }
   })
 
-  it('still reads a stored turn end without turnFor', async () => {
+  it('still reads a stored turn end without turnFor or answerDeliveryId', async () => {
     const path = tempFile()
     const writer = new ConnectorTurnEndFile(path, 'acct-1')
     writer.save([turnEnd()])
@@ -56,5 +61,6 @@ describe('ConnectorTurnEndFile', () => {
     const [restored] = reader.read()
     expect(restored).toBeDefined()
     expect(restored).not.toHaveProperty('turnFor')
+    expect(restored).not.toHaveProperty('answerDeliveryId')
   })
 })

@@ -221,6 +221,8 @@ export const ConnectorEventSchema = z.discriminatedUnion('kind', [
     stateOnly: z.literal(true).optional(),
     // Whom a turn no delivery started acts for; its final post counts as that person on Slack.
     turnFor: ConnectorTurnForSchema.optional(),
+    // The delivery a follow-up report turn reads back to; an older cloud ignores it.
+    answerDeliveryId: OpaqueIdSchema.optional(),
     // With a usage-limit failure that has a reset: the machine continues the turn's requests by
     // itself then. Sent only to a cloud that lists replies.paused.
     resumes: z.literal(true).optional().catch(undefined)

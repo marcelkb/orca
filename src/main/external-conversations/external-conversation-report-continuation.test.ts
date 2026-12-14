@@ -714,4 +714,139 @@ describe('report turn continuation keeps its connector thread link', () => {
       })
     ])
   })
+
+  it('carries answerDeliveryId of the teammate request in an owner-started thread, across a restart too', async () => {
+    const r = rig!
+    const ownerAsk = r.admitMessage('msg-owner-1', slackDelivery('d-owner', 'start thread'))
+    r.startTurn(ownerAsk, NOW)
+    await r.endTurn({
+      turnItemId: 'item:turn-owner-1',
+      opener: ownerAsk,
+      outcome: 'success',
+      at: NOW + 1_000,
+      assistantText: 'Ready.'
+    })
+
+    const teammateAsk = r.admitMessage('msg-teammate-2', slackDelivery('d-teammate', 'run worker'))
+    r.startTurn(teammateAsk, NOW + 2_000)
+    await r.endTurn({
+      turnItemId: 'item:turn-teammate-2',
+      opener: teammateAsk,
+      outcome: 'success',
+      at: NOW + 3_000,
+      assistantText: 'Started a worker.'
+    })
+
+    // Simulate a restart between the teammate's ask and the worker_done follow-up report.
+    r.simulateRestartAfterCut()
+
+    const reportOpener = r.admitMessage('msg-worker-done', r.buildRealWorkerDoneBody())
+    expect(r.startTurn(reportOpener, NOW + 10_000)).toBe(true)
+    await r.endTurn({
+      turnItemId: 'item:turn-report-3',
+      opener: reportOpener,
+      outcome: 'success',
+      at: NOW + 11_000,
+      assistantText: REPLY_TEXT
+    })
+
+    expect(r.postedThreadReplies().turnEndedEvents).toEqual([
+      expect.objectContaining({
+        kind: 'turn-ended',
+        stopReason: 'success',
+        origin: 'delivery',
+        answerDeliveryId: 'd-teammate',
+        lastAssistantMessage: REPLY_TEXT
+      })
+    ])
+  })
+
+  it('carries answerDeliveryId of the owner request through a usage-limit report continuation', async () => {
+    const r = rig!
+    const ownerAsk = r.admitMessage('msg-owner-1', slackDelivery('d-owner', 'check deploy'))
+    r.startTurn(ownerAsk, NOW)
+    await r.endTurn({
+      turnItemId: 'item:turn-owner-1',
+      opener: ownerAsk,
+      outcome: 'success',
+      at: NOW + 1_000,
+      assistantText: 'Started a worker.'
+    })
+
+    const reportOpener = r.admitMessage('msg-worker-done', r.buildRealWorkerDoneBody())
+    expect(r.startTurn(reportOpener, NOW + 5_000)).toBe(true)
+    await r.endTurn({
+      turnItemId: 'item:turn-report-2',
+      opener: reportOpener,
+      outcome: 'failure',
+      at: NOW + 6_000,
+      assistantText: 'Partial.',
+      usageLimit: true
+    })
+
+    const cont = await usageLimitContinue('item:turn-report-2', RESETS_AT + 1_000)
+    const contOpener = r.admitMessage(cont.envelope.clientOperationId, cont.body)
+    expect(r.startTurn(contOpener, RESETS_AT + 2_000)).toBe(true)
+    await r.endTurn({
+      turnItemId: 'item:turn-report-3',
+      opener: contOpener,
+      outcome: 'success',
+      at: RESETS_AT + 3_000,
+      assistantText: REPLY_TEXT
+    })
+
+    expect(r.postedThreadReplies().turnEndedEvents.at(-1)).toMatchObject({
+      kind: 'turn-ended',
+      stopReason: 'success',
+      origin: 'delivery',
+      answerDeliveryId: 'd-owner',
+      lastAssistantMessage: REPLY_TEXT
+    })
+  })
+
+  it('omits answerDeliveryId when a local Orca turn ran between the Slack ask and the report', async () => {
+    const r = rig!
+    const ask = r.admitMessage('msg-ask-1', slackDelivery('d-ask', 'start'))
+    r.startTurn(ask, NOW)
+    await r.endTurn({
+      turnItemId: 'item:turn-ask-1',
+      opener: ask,
+      outcome: 'success',
+      at: NOW + 1_000,
+      assistantText: 'Done.'
+    })
+
+    const localMsg = r.admitMessage('msg-local-2', {
+      kind: 'message',
+      role: 'user',
+      blocks: [{ type: 'text', text: 'local instruction in Orca' }]
+    })
+    r.startTurn(localMsg, NOW + 2_000)
+    await r.endTurn({
+      turnItemId: 'item:turn-local-2',
+      opener: localMsg,
+      outcome: 'success',
+      at: NOW + 3_000,
+      assistantText: 'Local reply.'
+    })
+
+    const reportOpener = r.admitMessage('msg-worker-done', r.buildRealWorkerDoneBody())
+    expect(r.startTurn(reportOpener, NOW + 10_000)).toBe(true)
+    await r.endTurn({
+      turnItemId: 'item:turn-report-3',
+      opener: reportOpener,
+      outcome: 'success',
+      at: NOW + 11_000,
+      assistantText: REPLY_TEXT
+    })
+
+    const finalEnd = r.postedThreadReplies().turnEndedEvents.at(-1)
+    expect(finalEnd).toMatchObject({
+      kind: 'turn-ended',
+      stopReason: 'success',
+      origin: 'delivery',
+      lastAssistantMessage: REPLY_TEXT
+    })
+    expect(finalEnd).not.toHaveProperty('answerDeliveryId')
+  })
 })
