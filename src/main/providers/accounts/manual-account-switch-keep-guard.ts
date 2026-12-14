@@ -3,30 +3,49 @@ import type { AutomaticAccountSwitchProvider } from '../../../shared/settings/ho
 /** In-memory exemption binding Keep/unanswered-Ask to an exact live native-chat child fence.
  *  Never persisted: an intentional relaunch or new child gets a new fence and follows selection. */
 export class KeptAccountChildGuard {
-  private readonly keptFenceBySessionId = new Map<string, number>()
+  private readonly keptBySessionId = new Map<
+    string,
+    { provider: AutomaticAccountSwitchProvider; fence: number }
+  >()
 
-  keep(sessionId: string, fence: number): void {
-    this.keptFenceBySessionId.set(sessionId, fence)
+  keep(
+    sessionId: string,
+    fence: number,
+    provider: AutomaticAccountSwitchProvider = 'claude'
+  ): void {
+    this.keptBySessionId.set(sessionId, { provider, fence })
   }
 
   release(sessionId: string): void {
-    this.keptFenceBySessionId.delete(sessionId)
+    this.keptBySessionId.delete(sessionId)
   }
 
-  isKept(sessionId: string, fence: number): boolean {
-    return this.keptFenceBySessionId.get(sessionId) === fence
-  }
-
-  pruneClosed(liveSessionIds: ReadonlySet<string>): void {
-    for (const sessionId of this.keptFenceBySessionId.keys()) {
-      if (!liveSessionIds.has(sessionId)) {
-        this.keptFenceBySessionId.delete(sessionId)
+  releaseProvider(provider: AutomaticAccountSwitchProvider): void {
+    for (const [sessionId, entry] of this.keptBySessionId) {
+      if (entry.provider === provider) {
+        this.keptBySessionId.delete(sessionId)
       }
     }
   }
 
+  isKept(sessionId: string, fence: number): boolean {
+    const entry = this.keptBySessionId.get(sessionId)
+    if (!entry) {
+      return false
+    }
+    if (entry.fence !== fence) {
+      this.keptBySessionId.delete(sessionId)
+      return false
+    }
+    return true
+  }
+
+  get size(): number {
+    return this.keptBySessionId.size
+  }
+
   clear(): void {
-    this.keptFenceBySessionId.clear()
+    this.keptBySessionId.clear()
   }
 }
 

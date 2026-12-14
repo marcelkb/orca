@@ -14,12 +14,16 @@ import { DeferredPaneAccountMoveTracker } from '../../runtime/session-lifecycle/
 import type { SinglePaneMoveOutcome } from '../../runtime/session-lifecycle/projection/single-pane-account-move'
 import type { AutomaticSwitchTerminalPane } from './automatic-switch-adapter'
 import {
+  executeManualSwitchMove,
+  ZERO_MANUAL_SWITCH_COUNTS,
+  type DeferredManualSwitchChat
+} from './manual-account-switch-execute'
+import {
   buildPendingManualSwitchAsk,
   collectManualSwitchPanes,
-  executeManualSwitchMove,
+  emptyManualSwitchResult,
   recoverAlreadyLimitedManualSessions,
   resolveLivePendingPanes,
-  ZERO_MANUAL_SWITCH_COUNTS,
   type LiveManualSwitchChat,
   type ManualAccountSwitchHandlerDeps,
   type ManualAccountSwitchSelectionInput,
@@ -46,10 +50,7 @@ export class ManualAccountSwitchHandler {
     AutomaticAccountSwitchProvider,
     PendingManualSwitchAsk
   >()
-  private readonly deferredChats = new Map<
-    string,
-    { provider: AutomaticAccountSwitchProvider; generation: string; fence: number }
-  >()
+  private readonly deferredChats = new Map<string, DeferredManualSwitchChat>()
   private readonly keepGuard: KeptAccountChildGuard
   private readonly deferredPanes: DeferredPaneAccountMoveTracker
 
@@ -74,6 +75,10 @@ export class ManualAccountSwitchHandler {
   }
 
   notePtyExited = (ptyId: string): void => this.deferredPanes.notePtyExited(ptyId)
+  noteChatClosed = (sessionId: string): void => {
+    this.keepGuard.release(sessionId)
+    this.deferredChats.delete(sessionId)
+  }
   onPaneSafeEdge = (paneKey: string): Promise<SinglePaneMoveOutcome | null> =>
     this.deferredPanes.onPaneSafeEdge(paneKey)
 
@@ -82,16 +87,14 @@ export class ManualAccountSwitchHandler {
     if (!entry) {
       return
     }
-    if (
-      !this.isGenerationCurrent(entry.provider, entry.generation) ||
-      !this.deps.isChatFenceLive(sessionId, entry.fence)
-    ) {
+    const isCurrent = () =>
+      this.isGenerationCurrent(entry.provider, entry.generation) &&
+      this.deps.currentHostAccount(entry.provider) === entry.targetAccountId
+    if (!isCurrent() || !this.deps.isChatFenceLive(sessionId, entry.fence)) {
       this.deferredChats.delete(sessionId)
       return
     }
-    const outcome = await this.deps.releaseChatOffAccount(sessionId, () =>
-      this.isGenerationCurrent(entry.provider, entry.generation)
-    )
+    const outcome = await this.deps.releaseChatOffAccount(sessionId, isCurrent)
     if (outcome !== 'deferred' && this.deferredChats.get(sessionId) === entry) {
       this.deferredChats.delete(sessionId)
     }
@@ -102,43 +105,43 @@ export class ManualAccountSwitchHandler {
   ): Promise<ManualAccountSwitchResult> {
     const { provider, previousAccountId, targetAccountId, targetLabel, mode, initiatorId } = input
     const generation = `${provider}:${++this.seq}`
+    const noop = () => emptyManualSwitchResult(provider, generation, targetAccountId, targetLabel)
     if (provider === 'devin' || previousAccountId === targetAccountId) {
-      return {
-        decision: 'none',
-        provider,
-        generation,
-        targetAccountId,
-        targetLabel,
-        counts: { ...ZERO_MANUAL_SWITCH_COUNTS },
-        blocked: [],
-        limitedMoved: 0,
-        keptCount: 0
-      }
+      return noop()
     }
     this.supersedeProvider(provider, generation)
+    const stillCurrent = () =>
+      this.isGenerationCurrent(provider, generation) &&
+      this.deps.currentHostAccount(provider) === targetAccountId
     const chats = await this.deps.listLiveOffAccountChats(provider, targetAccountId)
-    const limitedChats = chats.filter((c) => c.isAlreadyLimited)
-    const normalChats = chats.filter((c) => !c.isAlreadyLimited)
+    if (!stillCurrent()) {
+      return noop()
+    }
     const terminal = this.deps.terminalAdapter(provider)
-    const { limitedPanes, actionablePanes, blockedReasons } = await collectManualSwitchPanes({
+    const { limitedPanes, actionablePanes, blockedReasons } = await collectManualSwitchPanes(
       provider,
       targetAccountId,
       terminal,
-      holders: this.deps.holders,
-      paneMoveDeps: this.deps.paneMoveDeps,
-      isWorkerPane: this.deps.isWorkerPane,
-      isLimitedPane: this.deps.isLimitedPane
-    })
-    const limitedMoved = await recoverAlreadyLimitedManualSessions({
+      this.deps
+    )
+    if (!stillCurrent()) {
+      return noop()
+    }
+    const limitedChats = chats.filter((c) => c.isAlreadyLimited)
+    const normalChats = chats.filter((c) => !c.isAlreadyLimited)
+    const limitedMoved = await recoverAlreadyLimitedManualSessions(
       provider,
       targetAccountId,
       limitedChats,
       limitedPanes,
       terminal,
-      keepGuard: this.keepGuard,
-      recoverChat: this.deps.recoverAlreadyLimitedChat,
-      recoverPane: this.deps.recoverAlreadyLimitedPane
-    })
+      this.keepGuard,
+      this.deps.recoverAlreadyLimitedChat,
+      this.deps.recoverAlreadyLimitedPane
+    )
+    if (!stillCurrent()) {
+      return noop()
+    }
     input.beforeDismissLimitFloor?.()
 
     const counts: ManualAccountSwitchCounts = {
@@ -151,7 +154,8 @@ export class ManualAccountSwitchHandler {
     const total = counts.chats + counts.terminals
     const blocked = groupManualAccountSwitchBlocked(blockedReasons)
     const base = { provider, generation, targetAccountId, targetLabel, counts, limitedMoved }
-    const keepChats = () => normalChats.forEach((c) => this.keepGuard.keep(c.sessionId, c.fence))
+    const keepChats = () =>
+      normalChats.forEach((c) => this.keepGuard.keep(c.sessionId, c.fence, provider))
     if (mode === 'cli') {
       keepChats()
       return {
@@ -246,14 +250,12 @@ export class ManualAccountSwitchHandler {
       }
     }
     const terminal = this.deps.terminalAdapter(pending.provider)
-    const livePanes = resolveLivePendingPanes(pending.panes, terminal)
-    const liveChats = pending.chats.filter((c) => this.deps.isChatFenceLive(c.sessionId, c.fence))
     const exec = await this.runMove(
       pending.provider,
       pending.generation,
       pending.targetAccountId,
-      liveChats,
-      livePanes,
+      pending.chats.filter((c) => this.deps.isChatFenceLive(c.sessionId, c.fence)),
+      resolveLivePendingPanes(pending.panes, terminal),
       terminal
     )
     return {
@@ -273,32 +275,35 @@ export class ManualAccountSwitchHandler {
     panes: readonly { pane: AutomaticSwitchTerminalPane; isWorker: boolean }[],
     terminal: ReturnType<ManualAccountSwitchHandlerDeps['terminalAdapter']>
   ) {
-    return executeManualSwitchMove({
-      provider,
-      generation,
-      targetAccountId,
-      chats,
-      panes,
-      terminal,
-      paneMoveDeps: this.deps.paneMoveDeps,
-      holders: this.deps.holders,
-      keepGuard: this.keepGuard,
-      deferredPanes: this.deferredPanes,
-      deferredChats: this.deferredChats,
-      releaseChatOffAccount: this.deps.releaseChatOffAccount,
-      isCurrent: () =>
-        this.isGenerationCurrent(provider, generation) &&
-        this.deps.currentHostAccount(provider) === targetAccountId
-    })
+    return executeManualSwitchMove(
+      this.deps,
+      {
+        keepGuard: this.keepGuard,
+        deferredPanes: this.deferredPanes,
+        deferredChats: this.deferredChats
+      },
+      {
+        provider,
+        generation,
+        targetAccountId,
+        chats,
+        panes,
+        terminal,
+        isCurrent: () =>
+          this.isGenerationCurrent(provider, generation) &&
+          this.deps.currentHostAccount(provider) === targetAccountId
+      }
+    )
   }
 
   private supersedeProvider(provider: AutomaticAccountSwitchProvider, generation: string): void {
     this.generationByProvider.set(provider, generation)
     this.pendingByProvider.delete(provider)
+    this.keepGuard.releaseProvider(provider)
     this.deferredPanes.supersede(provider, generation)
-    for (const [sessionId, entry] of this.deferredChats) {
-      if (entry.provider === provider) {
-        this.deferredChats.delete(sessionId)
+    for (const [id, e] of this.deferredChats) {
+      if (e.provider === provider) {
+        this.deferredChats.delete(id)
       }
     }
   }

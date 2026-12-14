@@ -140,6 +140,12 @@ export async function retireOutgrownStructuredAgentSessionChild(
   const { child } = session
   const { accountSwitch } = deps
   if (accountSwitch) {
+    if (
+      deps.launchAuthRetired?.() !== true &&
+      deps.isAccountSwitchKept?.(sessionId, child.fence) === true
+    ) {
+      return 'skipped'
+    }
     // The account first: its lookup can wait on files while the provider opens work.
     if (
       !(await launchedUnderOtherAccount(
@@ -195,16 +201,16 @@ export async function retireOutgrownStructuredAgentSessionChild(
                   deps.permissionRequiresAcquisition
                 ))
               ? 'permission-mode'
-              : (await launchedUnderOtherAccount(
+              : !(
+                    deps.launchAuthRetired?.() !== true &&
+                    deps.isAccountSwitchKept?.(sessionId, child.fence) === true
+                  ) &&
+                  (await launchedUnderOtherAccount(
                     session.child,
                     deps.launchAccountHome,
                     deps.launchAccountKey,
                     deps.launchAuthRetired
-                  )) &&
-                  !(
-                    deps.launchAuthRetired?.() !== true &&
-                    deps.isAccountSwitchKept?.(sessionId, child.fence) === true
-                  )
+                  ))
                 ? 'account'
                 : (await launchedWithOtherTools(session.child, deps.launchToolsChanged))
                   ? 'tools'

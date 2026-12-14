@@ -79,16 +79,19 @@ export function structuredAgentSessionChildOnOtherAccount(
   sessions: ReadonlyMap<string, StructuredAgentSessionHostSession>,
   sessionId: string
 ): Promise<boolean> {
+  const child = sessions.get(sessionId)?.child ?? null
   const { launchAccountHome, launchAccountKey, launchAuthRetired } = childAccountReads(
     deps,
     sessionId
   )
-  return launchedUnderOtherAccount(
-    sessions.get(sessionId)?.child ?? null,
-    launchAccountHome,
-    launchAccountKey,
-    launchAuthRetired
-  )
+  if (
+    child &&
+    !launchAuthRetired() &&
+    manualAccountSwitchKeepGuard.isKept(sessionId, child.fence)
+  ) {
+    return Promise.resolve(false)
+  }
+  return launchedUnderOtherAccount(child, launchAccountHome, launchAccountKey, launchAuthRetired)
 }
 
 export function createStructuredAgentSessionOutgrownRetirement(input: {
