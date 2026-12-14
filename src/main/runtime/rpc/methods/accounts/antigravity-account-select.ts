@@ -20,6 +20,7 @@ import type {
 } from '../../../../antigravity/native-account-selection-commit'
 import { dismissAutomaticAccountSwitchCuts } from '../../../../../shared/settings/host-owned-settings'
 import { HostCopyError } from '../../../../../shared/host-copy/host-copy-error'
+import { withStagedManualAccountSwitch } from '../../../../providers/accounts/manual-account-switch-keep-guard'
 type SelectionRuntime = Pick<
   OrcaRuntimeService,
   'getUsageRateLimits' | 'onAntigravityAccountSwitched'
@@ -31,9 +32,10 @@ type AccountSelect = z.infer<typeof AntigravityAccountSelectParams>
  *  agy terminals per the running-sessions setting. */
 export async function selectAntigravityAccount(
   params: AccountSelect,
-  runtime: OrcaRuntimeService
+  runtime: OrcaRuntimeService,
+  initiatorId = 'local'
 ): Promise<AntigravityAccountSelectResult> {
-  const { target, accountId, answersAsk } = params
+  const { target, accountId, answersAsk, manualSwitchMode } = params
   const service = await getAntigravityAccountService(target)
   if (answersAsk) {
     return answerAntigravityTerminalsAsk(runtime, target, accountId, service)
@@ -42,13 +44,47 @@ export async function selectAntigravityAccount(
   if (target.runtime === 'host' && antigravitySignInHoldsNativeLogin()) {
     throw new HostCopyError('antigravitySigningInSelectLater')
   }
-  const result = await applyAntigravityAccountSelection(runtime, service, params, undefined, () => {
+  const dismissFloor = () => {
     const store = runtime.requireStore?.()
     const settings = store?.getSettings()
     if (store && settings) {
       store.updateSettings?.(dismissAutomaticAccountSwitchCuts(settings, ['antigravity']))
     }
-  })
+  }
+  if (manualSwitchMode && target.runtime === 'host') {
+    const before = AGY_HOST_SELECTION.current()
+    const result = await withStagedManualAccountSwitch('antigravity', () =>
+      applyAntigravityAccountSelection(
+        runtime,
+        service,
+        { ...params, movesRunningSessions: true },
+        undefined,
+        undefined
+      )
+    )
+    const acct = result.accounts.find((a) => a.id === accountId)
+    const manualSwitch = await runtime.getManualAccountSwitchHandler().handleCommittedSelection({
+      provider: 'antigravity',
+      previousAccountId: before,
+      targetAccountId: accountId,
+      targetLabel: acct?.displayName ?? acct?.email ?? accountId,
+      mode: manualSwitchMode,
+      initiatorId,
+      beforeDismissLimitFloor: dismissFloor
+    })
+    return {
+      ...result,
+      manualSwitch,
+      ...(await withAntigravityChatBackend(runtime, target, result))
+    }
+  }
+  const result = await applyAntigravityAccountSelection(
+    runtime,
+    service,
+    params,
+    undefined,
+    dismissFloor
+  )
   return { ...result, ...(await withAntigravityChatBackend(runtime, target, result)) }
 }
 export async function applyAntigravityAccountSelection(

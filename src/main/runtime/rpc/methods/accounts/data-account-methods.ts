@@ -4,6 +4,7 @@ import {
   SelectDataAccountParams
 } from '../../../../../shared/rpc-contract/accounts/accounts-params'
 import { dismissAutomaticAccountSwitchCuts } from '../../../../../shared/settings/host-owned-settings'
+import { rpcInitiatorId } from './manual-account-switch-rpc'
 import { defineMethod, notShared } from '../../core'
 
 // OpenCode and Devin saved profiles.
@@ -29,15 +30,32 @@ export const DATA_ACCOUNT_METHODS = [
     name: 'accounts.selectData',
     ...notShared('accounts-admin'),
     params: SelectDataAccountParams,
-    handler: async (params, { runtime }) => {
+    handler: async (params, ctx) => {
+      const { runtime } = ctx
+      const before = runtime.getDataAccountsSnapshot()[params.provider]?.activeAccountId ?? null
       const state = await runtime.selectDataAccount(params.provider, params.accountId)
-      // A person picked this profile: limits that ended before now no longer switch it.
-      const store = runtime.requireStore?.()
-      const settings = store?.getSettings()
-      if (settings) {
-        store?.updateSettings?.(dismissAutomaticAccountSwitchCuts(settings, [params.provider]))
+      const dismissFloor = () => {
+        const store = runtime.requireStore?.()
+        const settings = store?.getSettings()
+        if (settings) {
+          store?.updateSettings?.(dismissAutomaticAccountSwitchCuts(settings, [params.provider]))
+        }
       }
-      return state
+      if (!params.manualSwitchMode) {
+        dismissFloor()
+        return state
+      }
+      const acct = state.accounts.find((a) => a.id === state.activeAccountId)
+      const manualSwitch = await runtime.getManualAccountSwitchHandler().handleCommittedSelection({
+        provider: params.provider,
+        previousAccountId: before,
+        targetAccountId: state.activeAccountId,
+        targetLabel: acct?.label ?? 'System default',
+        mode: params.manualSwitchMode,
+        initiatorId: rpcInitiatorId(ctx),
+        beforeDismissLimitFloor: dismissFloor
+      })
+      return { ...state, manualSwitch }
     }
   }),
   defineMethod({

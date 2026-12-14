@@ -10,6 +10,7 @@ import type { HandlerContext } from '../dispatch/dispatch'
 import { printResult } from '../output/command-result-output'
 import { RuntimeClientError } from '../runtime/connection/types'
 import { formatAntigravityAccounts } from './account-list-format'
+import { printAccountSelectResult } from './account-selection'
 import { getWslAccountTarget } from './account-wsl-location'
 
 async function supportsAntigravityAccounts({ client }: HandlerContext): Promise<boolean> {
@@ -81,10 +82,10 @@ export function antigravityAccounts(ctx: HandlerContext) {
       if (accountId === null) {
         throw new RuntimeClientError('invalid_argument', 'Antigravity has no system default.')
       }
-      printResult(
+      printAccountSelectResult(
         await client.call<AntigravityAccountSelectResult>(
           'accounts.antigravitySelect',
-          { target, accountId },
+          { target, accountId, manualSwitchMode: 'cli' },
           { timeoutMs }
         ),
         json,
