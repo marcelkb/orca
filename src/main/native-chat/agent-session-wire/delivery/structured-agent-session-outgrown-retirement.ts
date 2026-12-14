@@ -6,6 +6,7 @@ import type {
   StructuredAgentSessionHostDeps,
   StructuredAgentSessionHostSession
 } from '../host/structured-agent-session-host-types'
+import { manualAccountSwitchKeepGuard } from '../../../providers/accounts/manual-account-switch-keep-guard'
 import {
   launchedUnderOtherAccount,
   retireOutgrownStructuredAgentSessionChild,
@@ -133,6 +134,7 @@ export function createStructuredAgentSessionOutgrownRetirement(input: {
         return input.stopOutgrownAgent(sessionId, onlyIf)
       },
       ...childAccountReads(deps, sessionId),
+      isAccountSwitchKept: (id, fence) => manualAccountSwitchKeepGuard.isKept(id, fence),
       launchToolsChanged: async () => {
         const kept = await deps.adapter.keptLaunchOutgrown?.(
           sessionId,

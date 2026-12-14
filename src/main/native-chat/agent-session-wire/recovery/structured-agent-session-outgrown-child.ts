@@ -116,6 +116,7 @@ export async function retireOutgrownStructuredAgentSessionChild(
     launchAccountHome?: () => Promise<AgentSessionAccountHome | null>
     launchAccountKey?: () => string | null
     launchAuthRetired?: () => boolean
+    isAccountSwitchKept?: (sessionId: string, fence: number) => boolean
     launchToolsChanged?: () => Promise<boolean>
     /** The send about to be handed over; a new model pick may need the requested approval mode. */
     next?: AgentJournalSubmission
@@ -199,7 +200,11 @@ export async function retireOutgrownStructuredAgentSessionChild(
                     deps.launchAccountHome,
                     deps.launchAccountKey,
                     deps.launchAuthRetired
-                  ))
+                  )) &&
+                  !(
+                    deps.launchAuthRetired?.() !== true &&
+                    deps.isAccountSwitchKept?.(sessionId, child.fence) === true
+                  )
                 ? 'account'
                 : (await launchedWithOtherTools(session.child, deps.launchToolsChanged))
                   ? 'tools'
