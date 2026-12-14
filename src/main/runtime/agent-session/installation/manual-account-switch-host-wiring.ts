@@ -82,7 +82,7 @@ export function createHostManualAccountSwitchHandler(
         return Boolean(adapter?.terminal?.limit?.(row, now))
       })
     },
-    listLiveOffAccountChats: async (provider) => {
+    listLiveOffAccountChats: async (provider, targetAccountId) => {
       const host = getStructuredAgentSessionHost()
       if (!host) {
         return []
@@ -99,11 +99,25 @@ export function createHostManualAccountSwitchHandler(
         if (fence === undefined) {
           continue
         }
+        const launchedId =
+          provider === 'antigravity'
+            ? (host.reads.childAccountKey(sessionId) ?? record?.launchedAccount?.accountId ?? null)
+            : (record?.launchedAccount?.accountId ?? null)
+        // Skip chats already proven to be running on the target account.
+        if (launchedId === targetAccountId) {
+          continue
+        }
+        const isAlreadyLimited = Boolean(
+          record?.usageLimitContinueCancel === undefined &&
+          deps
+            .getAgentStatusRowsForPane(sessionId)
+            .some((row) => Boolean(deps.adapters.get(provider)?.terminal?.limit?.(row, Date.now())))
+        )
         results.push({
           sessionId,
           fence,
           isWorker: host.deps.adapter.holdsDispatch?.(sessionId) === true,
-          isAlreadyLimited: false
+          isAlreadyLimited
         })
       }
       return results
@@ -145,6 +159,7 @@ export function createHostManualAccountSwitchHandler(
     const phase = change.kind === 'moved' ? change.to : change.phase
     if (isAgentPaneIdlePhase(phase)) {
       void handler.onPaneSafeEdge(change.paneKey)
+      void handler.onChatSettled(change.paneKey)
     }
   })
   return handler

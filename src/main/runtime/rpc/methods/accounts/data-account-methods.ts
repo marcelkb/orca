@@ -4,6 +4,7 @@ import {
   SelectDataAccountParams
 } from '../../../../../shared/rpc-contract/accounts/accounts-params'
 import { dismissAutomaticAccountSwitchCuts } from '../../../../../shared/settings/host-owned-settings'
+import { getManagedDataAccountService } from '../../../../managed-data-accounts/service'
 import { rpcInitiatorId } from './manual-account-switch-rpc'
 import { defineMethod, notShared } from '../../core'
 
@@ -32,9 +33,16 @@ export const DATA_ACCOUNT_METHODS = [
     params: SelectDataAccountParams,
     handler: async (params, ctx) => {
       const { runtime } = ctx
-      const before = runtime.getDataAccountsSnapshot()[params.provider]?.activeAccountId ?? null
+      const before = params.manualSwitchMode
+        ? getManagedDataAccountService().snapshot(params.provider).activeAccountId
+        : null
       const state = await runtime.selectDataAccount(params.provider, params.accountId)
+      let dismissed = false
       const dismissFloor = () => {
+        if (dismissed) {
+          return
+        }
+        dismissed = true
         const store = runtime.requireStore?.()
         const settings = store?.getSettings()
         if (settings) {
@@ -55,6 +63,8 @@ export const DATA_ACCOUNT_METHODS = [
         initiatorId: rpcInitiatorId(ctx),
         beforeDismissLimitFloor: dismissFloor
       })
+      // Ensure Devin and no-op selections still dismiss automatic-switch limit floors.
+      dismissFloor()
       return { ...state, manualSwitch }
     }
   }),

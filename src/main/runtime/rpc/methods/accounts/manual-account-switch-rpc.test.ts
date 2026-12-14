@@ -17,10 +17,12 @@ it('stages manual switch handling behind manualSwitchMode and leaves legacy call
     activeAccountId: 'acct-b',
     accounts: [{ id: 'acct-b', email: 'b@example.test' }]
   }))
+  const getAccountsSnapshot = vi.fn()
   const ctx = {
     clientKind: 'cli',
     runtime: {
-      getAccountsSnapshot: async () => ({ claude: { activeAccountId: 'acct-a' } }),
+      getAccountsSnapshot,
+      requireStore: () => ({ getSettings: () => ({ activeClaudeManagedAccountId: 'acct-a' }) }),
       selectClaudeAccount,
       getManualAccountSwitchHandler: () => ({ handleCommittedSelection })
     }
@@ -31,6 +33,7 @@ it('stages manual switch handling behind manualSwitchMode and leaves legacy call
   expect(selectClaudeAccount).toHaveBeenCalledWith('acct-b', {})
 
   const staged = await selectClaudeAccountRpc({ accountId: 'acct-b', manualSwitchMode: 'cli' }, ctx)
+  expect(getAccountsSnapshot).not.toHaveBeenCalled()
   expect(handleCommittedSelection).toHaveBeenCalledTimes(1)
   expect(staged).toMatchObject({ manualSwitch: { keptCount: 1 } })
 })

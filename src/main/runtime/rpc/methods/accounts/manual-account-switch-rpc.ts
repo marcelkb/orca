@@ -3,6 +3,7 @@ import type {
   ManualAccountSwitchResult
 } from '../../../../../shared/agent-accounts/manual-account-switch-types'
 import type { AutomaticAccountSwitchProvider } from '../../../../../shared/settings/host-owned-settings'
+import { hostSelectionId } from '../../../../providers/accounts/host-account-mutation-queue'
 import { withStagedManualAccountSwitch } from '../../../../providers/accounts/manual-account-switch-keep-guard'
 import type { OrcaRuntimeService } from '../../../orca-runtime'
 import { rpcCallerOperationKey } from '../../callers/rpc-caller-identity'
@@ -68,7 +69,7 @@ export async function selectClaudeAccountRpc(
   if (!manualSwitchMode) {
     return ctx.runtime.selectClaudeAccount(accountId, options)
   }
-  const before = (await ctx.runtime.getAccountsSnapshot()).claude.activeAccountId
+  const before = hostSelectionId('claude', ctx.runtime.requireStore().getSettings())
   return runStagedManualAccountSelect({
     ctx,
     provider: 'claude',
@@ -86,7 +87,7 @@ export async function selectCodexAccountRpc(
   if (!params.manualSwitchMode) {
     return ctx.runtime.selectCodexAccount(params.accountId)
   }
-  const before = (await ctx.runtime.getAccountsSnapshot()).codex.activeAccountId
+  const before = hostSelectionId('codex', ctx.runtime.requireStore().getSettings())
   return runStagedManualAccountSelect({
     ctx,
     provider: 'codex',
@@ -108,7 +109,7 @@ export async function selectCodexForTargetRpc(
   if (!params.manualSwitchMode || params.target.runtime !== 'host') {
     return ctx.runtime.selectCodexAccountForTarget(params.accountId, params.target)
   }
-  const before = (await ctx.runtime.getAccountsSnapshot()).codex.activeAccountId
+  const before = hostSelectionId('codex', ctx.runtime.requireStore().getSettings())
   return runStagedManualAccountSelect({
     ctx,
     provider: 'codex',
